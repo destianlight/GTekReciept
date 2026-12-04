@@ -1,5 +1,7 @@
 package com.gtekreciept.ai
 
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import android.util.Base64
 import com.gtekreciept.data.ReceiptItem
 import com.gtekreciept.data.ReceiptResult
