@@ -16,20 +16,28 @@ const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 
 const monthTitle = (isoDate: string) => `${MONTHS[Number(isoDate.slice(5, 7)) - 1] ?? '?'} ${isoDate.slice(0, 4)}`;
 const shortDay = (d: Date) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
 
-/** Opens Android's date picker and resolves the picked day, or null if dismissed. */
-const pickDay = (title: string, value: Date, minimumDate?: Date) =>
+/**
+ * Opens Android's date picker and resolves the picked day, or null if dismissed.
+ * Uses the default design: the Material 3 design crashes unless the app theme is Material 3.
+ */
+const pickDay = (okLabel: string, value: Date, minimumDate?: Date) =>
   new Promise<Date | null>((resolve) => {
-    DateTimePickerAndroid.open({
-      value,
-      mode: 'date',
-      design: 'material',
-      title,
-      minimumDate,
-      maximumDate: new Date(),
-      onChange: (event, date) => resolve(event.type === 'set' && date ? date : null),
-      onError: () => resolve(null),
-    });
+    try {
+      DateTimePickerAndroid.open({
+        value,
+        mode: 'date',
+        minimumDate,
+        maximumDate: new Date(),
+        positiveButton: { label: okLabel },
+        onChange: (event, date) => resolve(event.type === 'set' && date ? date : null),
+        onError: () => resolve(null),
+      });
+    } catch {
+      resolve(null);
+    }
   });
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export default function ReceiptsScreen() {
   const { colors, styles } = useTheme();
@@ -77,9 +85,11 @@ export default function ReceiptsScreen() {
   const pickCustom = async () => {
     const today = new Date();
     const startDefault = filter.key === 'custom' ? filter.from : new Date(today.getFullYear(), today.getMonth(), 1);
-    const from = await pickDay('From date', startDefault);
+    const from = await pickDay('Set start', startDefault);
     if (!from) return;
-    const to = await pickDay('To date', filter.key === 'custom' && filter.to >= from ? filter.to : today, from);
+    // Let the first dialog close before opening the second.
+    await wait(300);
+    const to = await pickDay('Set end', filter.key === 'custom' && filter.to >= from ? filter.to : today, from);
     if (!to) return;
     setFilter({ key: 'custom', from, to });
   };

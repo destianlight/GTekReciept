@@ -157,6 +157,26 @@ export const listItems = (receiptId: number) =>
 export const setItemCategory = (itemId: number, categoryId: number | null) =>
   db.runAsync('UPDATE items SET category_id = ? WHERE id = ?', categoryId, itemId);
 
+/** Editable fields of a line item. */
+export type ItemFields = { name: string; qty: number; unit: string | null; unitPrice: number; total: number };
+
+export const updateItem = (id: number, f: ItemFields) =>
+  db.runAsync('UPDATE items SET name = ?, qty = ?, unit = ?, unit_price = ?, total = ? WHERE id = ?', f.name, f.qty, f.unit, f.unitPrice, f.total, id);
+export const deleteItem = (id: number) => db.runAsync('DELETE FROM items WHERE id = ?', id);
+export async function addItem(receiptId: number, f: ItemFields) {
+  const r = await db.runAsync(
+    'INSERT INTO items (receipt_id, name, code, qty, unit, unit_price, total) VALUES (?, ?, NULL, ?, ?, ?, ?)',
+    receiptId,
+    f.name,
+    f.qty,
+    f.unit,
+    f.unitPrice,
+    f.total,
+  );
+  return r.lastInsertRowId;
+}
+export const setReceiptTotal = (id: number, total: number) => db.runAsync('UPDATE receipts SET total = ? WHERE id = ?', total, id);
+
 export async function receiptExists(bookId: number, accessKey: string | null) {
   if (!accessKey) return false;
   const r = await db.getFirstAsync('SELECT id FROM receipts WHERE book_id = ? AND access_key = ?', bookId, accessKey);
