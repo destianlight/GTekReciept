@@ -1,5 +1,11 @@
-.gradle/
-.idea/
-local.properties
-**/build/
-*.iml
+node_modules/
+.expo/
+dist/
+android/
+ios/
+*.apk
+*.aab
+*.jks
+*.keystore
+.env*
+npm-debug.*
