@@ -30,7 +30,9 @@ export type IconName =
   | 'edit'
   | 'key'
   | 'qr'
-  | 'info';
+  | 'info'
+  | 'flash'
+  | 'filter';
 
 const P = (d: string, k?: string) => <Path key={k ?? d} d={d} />;
 
@@ -94,6 +96,8 @@ const ICONS: Record<IconName, React.ReactNode[]> = {
     P('M19 4l2 2'),
   ],
   info: [<Circle key="c" cx={12} cy={12} r={10} />, P('M12 16v-4'), P('M12 8h.01')],
+  flash: [P('M13 2L3 14h9l-1 8 10-12h-9l1-8z')],
+  filter: [P('M22 3H2l8 9.46V19l4 2v-8.54L22 3z')],
 };
 
 export function Icon({ name, size = 20, color, strokeWidth = 2 }: { name: IconName; size?: number; color: string; strokeWidth?: number }) {

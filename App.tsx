@@ -4,12 +4,13 @@ import { StatusBar } from 'expo-status-bar';
 import { DarkTheme, DefaultTheme, NavigationContainer, Theme } from '@react-navigation/native';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { initDb } from './src/lib/db';
 import { startScanQueueWorker } from './src/lib/scanQueue';
 import { BookContext } from './src/BookContext';
 import { ThemeProvider, useTheme } from './src/theme';
 import { Icon, IconName } from './src/components/Icon';
+import { QueueBadge } from './src/components/QueueBadge';
 import type { RootStackParamList, TabParamList } from './src/navigation';
 import BooksScreen from './src/screens/BooksScreen';
 import ReceiptsScreen from './src/screens/ReceiptsScreen';
@@ -29,6 +30,7 @@ const tabIcon =
 
 function BookTabs({ route }: NativeStackScreenProps<RootStackParamList, 'Book'>) {
   const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
   return (
     <BookContext.Provider value={route.params}>
       <Tabs.Navigator
@@ -36,7 +38,14 @@ function BookTabs({ route }: NativeStackScreenProps<RootStackParamList, 'Book'>)
           headerShown: false,
           tabBarActiveTintColor: colors.primary,
           tabBarInactiveTintColor: colors.muted,
-          tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border, height: 64, paddingTop: 6 },
+          // Android draws the app behind its navigation buttons, so the tab bar grows by the bottom inset.
+          tabBarStyle: {
+            backgroundColor: colors.card,
+            borderTopColor: colors.border,
+            height: 64 + insets.bottom,
+            paddingTop: 6,
+            paddingBottom: insets.bottom,
+          },
           tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
         }}
       >
@@ -99,7 +108,21 @@ function Root() {
         })}
       >
         <Stack.Screen name="Books" component={BooksScreen} options={{ title: 'Books' }} />
-        <Stack.Screen name="Book" component={BookTabs} options={({ route }) => ({ title: route.params.name })} />
+        <Stack.Screen
+          name="Book"
+          component={BookTabs}
+          options={({ route, navigation }) => ({
+            title: route.params.name,
+            headerRight: () => (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <QueueBadge bookId={route.params.bookId} onPress={() => navigation.navigate('ScanQueue', { bookId: route.params.bookId })} />
+                <Pressable onPress={() => navigation.navigate('Settings')} hitSlop={12} style={{ padding: 4 }}>
+                  <Icon name="settings" size={22} color={colors.text} />
+                </Pressable>
+              </View>
+            ),
+          })}
+        />
         <Stack.Screen name="Review" component={ReviewScreen} options={{ title: 'Review receipt' }} />
         <Stack.Screen name="ScanQueue" component={ScanQueueScreen} options={{ title: 'Scan queue' }} />
         <Stack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />

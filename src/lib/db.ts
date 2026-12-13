@@ -136,11 +136,14 @@ export async function getOrCreateCategory(bookId: number, name: string): Promise
 }
 
 // ---------- Receipts ----------
-export const listReceipts = (bookId: number) =>
+export const listReceipts = (bookId: number, p: Period = { from: '0000-01-01', to: '9999-12-31' }) =>
   db.getAllAsync<Receipt & { item_count: number }>(
     `SELECT r.*, (SELECT COUNT(*) FROM items i WHERE i.receipt_id = r.id) AS item_count
-     FROM receipts r WHERE r.book_id = ? ORDER BY r.issued_at DESC, r.id DESC`,
+     FROM receipts r WHERE r.book_id = ? AND r.issued_at >= ? AND r.issued_at < ?
+     ORDER BY r.issued_at DESC, r.id DESC`,
     bookId,
+    p.from,
+    p.to,
   );
 export const getReceipt = (id: number) => db.getFirstAsync<Receipt>('SELECT * FROM receipts WHERE id = ?', id);
 export const deleteReceipt = (id: number) => db.runAsync('DELETE FROM receipts WHERE id = ?', id);

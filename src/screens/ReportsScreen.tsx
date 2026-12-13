@@ -3,39 +3,14 @@ import { Alert, ScrollView, Text, View, useWindowDimensions } from 'react-native
 import { useFocusEffect } from '@react-navigation/native';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { Period, exportRows, periodSummary, totalsByCategory, totalsByMonth } from '../lib/db';
+import { exportRows, periodSummary, totalsByCategory, totalsByMonth } from '../lib/db';
 import { CategoryDonut, MonthBars } from '../components/Charts';
 import { Button, Card, Chip, Empty, Icon, brl, useTheme } from '../components/ui';
 import { useBook } from '../BookContext';
+import { PERIOD_LABELS, PeriodKey, iso, periodFor } from '../lib/periods';
 
-type Key = 'month' | 'lastMonth' | 'year' | 'last12' | 'all';
-const LABELS: Record<Key, string> = {
-  month: 'This month',
-  lastMonth: 'Last month',
-  year: 'This year',
-  last12: 'Last 12 months',
-  all: 'All time',
-};
-
-const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-
-function periodFor(k: Key): Period {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
-  switch (k) {
-    case 'month':
-      return { from: iso(new Date(y, m, 1)), to: iso(new Date(y, m + 1, 1)) };
-    case 'lastMonth':
-      return { from: iso(new Date(y, m - 1, 1)), to: iso(new Date(y, m, 1)) };
-    case 'year':
-      return { from: iso(new Date(y, 0, 1)), to: iso(new Date(y + 1, 0, 1)) };
-    case 'last12':
-      return { from: iso(new Date(y, m - 11, 1)), to: iso(new Date(y, m + 1, 1)) };
-    default:
-      return { from: '0000-01-01', to: '9999-12-31' };
-  }
-}
+type Key = PeriodKey;
+const LABELS = PERIOD_LABELS;
 
 const csvCell = (v: unknown) => {
   const s = v == null ? '' : typeof v === 'number' ? String(v).replace('.', ',') : String(v);

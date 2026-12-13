@@ -1,6 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { scanFromURLAsync } from 'expo-camera';
-import type { ImagePickerAsset } from 'expo-image-picker';
 import type { ParsedReceipt } from './db';
 import {
   claimScanJob,
@@ -20,13 +19,35 @@ const scanDirectory = new Directory(Paths.document, 'scan-queue');
 const activeScans = new Map<number, AbortController>();
 let worker: Promise<void> | null = null;
 
-export async function enqueuePhoto(bookId: number, asset: ImagePickerAsset) {
+// Lets screens (like the queue badge in the header) refresh when the queue changes.
+const listeners = new Set<() => void>();
+export function subscribeScanQueue(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function notifyQueueChanged() {
+  listeners.forEach((listener) => {
+    try {
+      listener();
+    } catch (error) {
+      console.warn('Scan queue listener failed', error);
+    }
+  });
+}
+
+/** A photo to queue: from the camera, the gallery, or Google's document scanner. */
+export type QueuePhoto = { uri: string; mimeType?: string | null };
+
+export async function enqueuePhoto(bookId: number, asset: QueuePhoto) {
   if (!scanDirectory.exists) scanDirectory.create({ intermediates: true, idempotent: true });
 
   const file = new File(scanDirectory, `scan-${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`);
   await new File(asset.uri).copy(file);
   try {
     const id = await createScanJob(bookId, file.uri, asset.mimeType ?? 'image/jpeg');
+    notifyQueueChanged();
     startScanQueueWorker();
     return id;
   } catch (error) {
@@ -118,12 +139,14 @@ async function processQueue() {
       }
     } finally {
       activeScans.delete(job.id);
+      notifyQueueChanged();
     }
   }
 }
 
 export async function retryScanJob(id: number) {
   const result = await retryScanJobInDb(id);
+  notifyQueueChanged();
   if (result.changes) startScanQueueWorker();
 }
 
@@ -135,4 +158,5 @@ export async function removeScanJob(id: number) {
     const file = new File(job.image_uri);
     if (file.exists) file.delete();
   }
+  notifyQueueChanged();
 }

@@ -1,14 +1,14 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, Text, View } from 'react-native';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useIsFocused, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { fetchNfce, parseQr, stripTags } from '../lib/nfce';
-import { ParsedReceipt, listScanJobs, receiptExists } from '../lib/db';
+import { ParsedReceipt, receiptExists } from '../lib/db';
 import { loadAiSettings, receiptFromPageText } from '../lib/ai';
-import { enqueuePhoto } from '../lib/scanQueue';
+import { QueuePhoto, enqueuePhoto } from '../lib/scanQueue';
+import { isScannerAvailable, isUnavailableError, scanReceiptAsync } from '../../modules/receipt-scanner';
 import { Button, Icon, useTheme } from '../components/ui';
 import { useBook } from '../BookContext';
 import type { RootStackParamList } from '../navigation';
@@ -42,10 +42,11 @@ export default function ScanScreen() {
   const { bookId } = useBook();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const focused = useIsFocused();
-  const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [busy, setBusy] = useState<string | null>(null);
-  const [queueCount, setQueueCount] = useState(0);
+  const [torch, setTorch] = useState(false);
+  // Google's scanner needs Google Play services. Without it, fall back to the plain camera (no crop).
+  const [scannerAvailable] = useState(isScannerAvailable);
   const lock = useRef(false);
   const qrController = useRef<AbortController | null>(null);
 
@@ -58,14 +59,6 @@ export default function ScanScreen() {
     qrController.current = null;
     lock.current = false;
   }, [focused]);
-
-  useFocusEffect(
-    useCallback(() => {
-      listScanJobs(bookId)
-        .then((jobs) => setQueueCount(jobs.length))
-        .catch((error) => console.error('Could not load scan queue count', error));
-    }, [bookId]),
-  );
 
   const fail = (message: string) => {
     setBusy(null);
@@ -111,13 +104,42 @@ export default function ScanScreen() {
     }
   };
 
-  const photo = async (fromGallery: boolean) => {
+  const addToQueue = async (photos: QueuePhoto[]) => {
+    let added = 0;
+    const failures: string[] = [];
+    for (const item of photos) {
+      setBusy(`Adding photo ${added + failures.length + 1} of ${photos.length} to queue…`);
+      try {
+        await enqueuePhoto(bookId, item);
+        added += 1;
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    if (failures.length) {
+      Alert.alert('Some photos could not be queued', `${added} added. ${failures.join('\n')}`);
+    }
+  };
+
+  const run = async (task: () => Promise<void>) => {
     lock.current = true;
     try {
+      await task();
+    } catch (error) {
+      Alert.alert('Could not add photos', error instanceof Error ? error.message : String(error));
+    } finally {
+      setBusy(null);
+      lock.current = false;
+    }
+  };
+
+  /** Plain camera or gallery through the image picker. Camera photos here are not cropped. */
+  const photo = (fromGallery: boolean) =>
+    run(async () => {
       if (!fromGallery) {
         const cameraPermission = await ImagePicker.requestCameraPermissionsAsync();
         if (!cameraPermission.granted) {
-          fail('Camera permission is needed for photo scans.');
+          Alert.alert('Camera needed', 'Camera permission is needed for photo scans.');
           return;
         }
       }
@@ -130,38 +152,36 @@ export default function ScanScreen() {
       const result = fromGallery
         ? await ImagePicker.launchImageLibraryAsync(options)
         : await ImagePicker.launchCameraAsync(options);
-      if (result.canceled || !result.assets.length) {
-        lock.current = false;
-        return;
-      }
+      if (result.canceled || !result.assets.length) return;
+      await addToQueue(result.assets);
+    });
 
-      let added = 0;
-      const failures: string[] = [];
-      for (const asset of result.assets) {
-        setBusy(`Adding photo ${added + failures.length + 1} of ${result.assets.length} to queue…`);
-        try {
-          await enqueuePhoto(bookId, asset);
-          added += 1;
-        } catch (error) {
-          failures.push(error instanceof Error ? error.message : String(error));
+  /** Google's document scanner: finds the receipt, crops and straightens it, then it goes to the queue. */
+  const scan = () =>
+    run(async () => {
+      // Unmount the live camera so Google's scanner can use it.
+      setBusy('Opening scanner…');
+      let result;
+      try {
+        result = await scanReceiptAsync();
+      } catch (error) {
+        if (isUnavailableError(error)) {
+          // Usually the first use without internet (Google downloads the scanner once). Offer the plain camera.
+          Alert.alert('Scanner not available', 'The receipt scanner could not open right now. Take a normal photo instead?', [
+            { text: 'Cancel', style: 'cancel' },
+            { text: 'Take photo', onPress: () => photo(false) },
+          ]);
+          return;
         }
+        throw error;
       }
-      setQueueCount((count) => count + added);
-      if (failures.length) {
-        Alert.alert('Some photos could not be queued', `${added} added. ${failures.join('\n')}`);
-      }
-      setBusy(null);
-      lock.current = false;
-    } catch (error) {
-      setBusy(null);
-      lock.current = false;
-      Alert.alert('Could not add photos', error instanceof Error ? error.message : String(error));
-    }
-  };
+      if (result.canceled) return;
+      await addToQueue([{ uri: result.uri, mimeType: 'image/jpeg' }]);
+    });
 
   return (
     <View style={styles.screen}>
-      <View style={{ flex: 1, margin: 16, marginBottom: 8, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000' }}>
+      <View style={{ flex: 1, margin: 16, marginBottom: 10, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000' }}>
         {!permission ? null : !permission.granted ? (
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
             <Icon name="camera" size={44} color="#ffffffaa" />
@@ -175,6 +195,7 @@ export default function ScanScreen() {
             <CameraView
               style={{ flex: 1 }}
               facing="back"
+              enableTorch={torch}
               barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
               onBarcodeScanned={(result) => onScanned(result.data)}
             />
@@ -182,7 +203,7 @@ export default function ScanScreen() {
               pointerEvents="none"
               style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}
             >
-              <View style={{ width: 230, height: 230 }}>
+              <View style={{ width: 200, height: 200 }}>
                 <Corner pos="tl" color={colors.primary} />
                 <Corner pos="tr" color={colors.primary} />
                 <Corner pos="bl" color={colors.primary} />
@@ -190,7 +211,7 @@ export default function ScanScreen() {
               </View>
               <View
                 style={{
-                  marginTop: 18,
+                  marginTop: 16,
                   flexDirection: 'row',
                   alignItems: 'center',
                   backgroundColor: '#000a',
@@ -203,6 +224,24 @@ export default function ScanScreen() {
                 <Text style={{ color: '#fff', marginLeft: 8, fontWeight: '600' }}>Point at the NFC-e QR code</Text>
               </View>
             </View>
+            <Pressable
+              onPress={() => setTorch((on) => !on)}
+              hitSlop={8}
+              accessibilityLabel={torch ? 'Turn light off' : 'Turn light on'}
+              style={{
+                position: 'absolute',
+                top: 12,
+                right: 12,
+                width: 42,
+                height: 42,
+                borderRadius: 21,
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: torch ? colors.primary : '#000a',
+              }}
+            >
+              <Icon name="flash" size={20} color={torch ? colors.primaryText : '#fff'} />
+            </Pressable>
           </View>
         ) : busy ? (
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 }}>
@@ -211,31 +250,14 @@ export default function ScanScreen() {
           </View>
         ) : null}
       </View>
-      <View style={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 12) }}>
-        <Text style={[styles.muted, { textAlign: 'center', marginBottom: 6 }]}>
-          No QR, or it won&apos;t read? Add photos to the queue; gallery photos are checked for a QR first.
-        </Text>
-        <View style={{ flexDirection: 'row' }}>
-          <View style={{ flex: 1, marginRight: 6 }}>
-            <Button title="Take photo" icon="camera" kind="secondary" onPress={() => photo(false)} disabled={!!busy} />
-          </View>
-          <View style={{ flex: 1, marginLeft: 6 }}>
-            <Button
-              title="From gallery"
-              icon="image"
-              kind="secondary"
-              onPress={() => photo(true)}
-              disabled={!!busy}
-            />
-          </View>
-        </View>
-        <Button
-          title={`Scan queue (${queueCount})`}
-          icon="receipt"
-          kind="secondary"
-          onPress={() => nav.navigate('ScanQueue', { bookId })}
-          disabled={!!busy}
-        />
+      <View style={{ paddingHorizontal: 16, paddingBottom: 8 }}>
+        <Text style={[styles.muted, { textAlign: 'center', marginBottom: 8 }]}>No QR? Scan the receipt instead.</Text>
+        {scannerAvailable ? (
+          <Button title="Scan receipt" icon="scan" onPress={scan} disabled={!!busy} />
+        ) : (
+          <Button title="Take photo" icon="camera" onPress={() => photo(false)} disabled={!!busy} />
+        )}
+        <Button title="From gallery" icon="image" kind="ghost" onPress={() => photo(true)} disabled={!!busy} />
       </View>
     </View>
   );
