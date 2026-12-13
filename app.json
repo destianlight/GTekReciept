@@ -38,6 +38,17 @@
         {
           "cameraPermission": "The camera is used to photograph receipts."
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true,
+            "useLegacyPackaging": true,
+            "buildArchs": ["arm64-v8a"]
+          }
+        }
       ]
     ],
     "platforms": [
