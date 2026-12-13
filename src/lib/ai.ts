@@ -40,10 +40,18 @@ async function requireSettings(needVision: boolean) {
 }
 
 /** Sends one prompt (optionally with a JPEG) and returns the model's text answer. */
-async function complete(s: AiSettings, prompt: string, imageBase64?: string): Promise<string> {
+async function complete(
+  s: AiSettings,
+  prompt: string,
+  imageBase64?: string,
+  signal?: AbortSignal,
+  imageMimeType = 'image/jpeg',
+): Promise<string> {
   if (s.provider === 'claude') {
     const content: unknown[] = [];
-    if (imageBase64) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: imageBase64 } });
+    if (imageBase64) {
+      content.push({ type: 'image', source: { type: 'base64', media_type: imageMimeType, data: imageBase64 } });
+    }
     content.push({ type: 'text', text: prompt });
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -53,6 +61,7 @@ async function complete(s: AiSettings, prompt: string, imageBase64?: string): Pr
         'anthropic-version': '2023-06-01',
       },
       body: JSON.stringify({ model: s.model, max_tokens: 4096, messages: [{ role: 'user', content }] }),
+      signal,
     });
     const json = await res.json();
     if (!res.ok) throw new Error(json?.error?.message ?? `Claude error ${res.status}`);
@@ -63,7 +72,7 @@ async function complete(s: AiSettings, prompt: string, imageBase64?: string): Pr
   const content: unknown = imageBase64
     ? [
         { type: 'text', text: prompt },
-        { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${imageBase64}` } },
+        { type: 'image_url', image_url: { url: `data:${imageMimeType};base64,${imageBase64}` } },
       ]
     : prompt;
   const res = await fetch(`${base}/chat/completions`, {
@@ -76,6 +85,7 @@ async function complete(s: AiSettings, prompt: string, imageBase64?: string): Pr
       // parseJson() below copes with either answer.
       ...(s.provider === 'deepseek' && imageBase64 ? {} : { response_format: { type: 'json_object' } }),
     }),
+    signal,
   });
   const json = await res.json();
   if (!res.ok) throw new Error(json?.error?.message ?? `${PROVIDERS[s.provider].label} error ${res.status}`);
@@ -120,22 +130,30 @@ function normalize(r: Partial<AiReceipt>, url: string | null): ParsedReceipt {
   };
 }
 
-export async function receiptFromPhoto(imageBase64: string): Promise<ParsedReceipt> {
+export async function receiptFromPhoto(
+  imageBase64: string,
+  signal?: AbortSignal,
+  imageMimeType?: string,
+): Promise<ParsedReceipt> {
   const s = await requireSettings(true);
   const text = await complete(
     s,
     `This is a photo of a Brazilian receipt (NFC-e / cupom fiscal). Read every purchased item.\n${RECEIPT_SCHEMA}`,
     imageBase64,
+    signal,
+    imageMimeType,
   );
   return normalize(parseJson<AiReceipt>(text), null);
 }
 
 /** Fallback when the SEFAZ page layout isn't recognised: let the AI read the page text. */
-export async function receiptFromPageText(pageText: string, url: string, accessKey: string | null) {
+export async function receiptFromPageText(pageText: string, url: string, accessKey: string | null, signal?: AbortSignal) {
   const s = await requireSettings(false);
   const text = await complete(
     s,
     `Below is the text of a Brazilian NFC-e consultation page from SEFAZ. Extract the receipt.\n${RECEIPT_SCHEMA}\n\nPAGE TEXT:\n${pageText.slice(0, 20000)}`,
+    undefined,
+    signal,
   );
   const r = normalize(parseJson<AiReceipt>(text), url);
   if (!r.accessKey) r.accessKey = accessKey;

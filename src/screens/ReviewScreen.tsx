@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Alert, ScrollView, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { saveReceipt } from '../lib/db';
+import { removeScanJob } from '../lib/scanQueue';
 import { autoCategorize } from '../lib/categorize';
 import { Button, Card, Icon, Input, brl, fmtDate, useTheme } from '../components/ui';
 import type { RootStackParamList } from '../navigation';
@@ -10,7 +11,7 @@ type Props = NativeStackScreenProps<RootStackParamList, 'Review'>;
 
 export default function ReviewScreen({ route, navigation }: Props) {
   const { colors, styles } = useTheme();
-  const { bookId, parsed, source } = route.params;
+  const { bookId, parsed, source, queueJobId } = route.params;
   const [store, setStore] = useState(parsed.store);
   const [date, setDate] = useState(parsed.issuedAt.slice(0, 10));
   const [saving, setSaving] = useState<string | null>(null);
@@ -22,6 +23,13 @@ export default function ReviewScreen({ route, navigation }: Props) {
       setSaving('Saving…');
       const issuedAt = date + parsed.issuedAt.slice(10);
       const { receiptId, itemIds } = await saveReceipt(bookId, { ...parsed, store, issuedAt }, source);
+      if (queueJobId !== undefined) {
+        try {
+          await removeScanJob(queueJobId);
+        } catch (error) {
+          console.warn('Could not remove reviewed scan from queue', error);
+        }
+      }
       setSaving('Categorising with AI…');
       try {
         await autoCategorize(

@@ -130,8 +130,9 @@ export function parseNfceHtml(html: string, url: string, accessKey: string | nul
   };
 }
 
-export async function fetchNfce(url: string, accessKey: string | null) {
+export async function fetchNfce(url: string, accessKey: string | null, signal?: AbortSignal) {
   const res = await fetch(url, {
+    signal,
     headers: {
       'User-Agent':
         'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Mobile Safari/537.36',

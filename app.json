@@ -15,6 +15,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.gtek.gtekreciept",
+      "softwareKeyboardLayoutMode": "resize",
       "permissions": [
         "android.permission.CAMERA"
       ],

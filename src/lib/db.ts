@@ -37,6 +37,18 @@ export type ParsedReceipt = {
   items: { name: string; code: string | null; qty: number; unit: string | null; unitPrice: number; total: number }[];
 };
 
+export type ScanJob = {
+  id: number;
+  book_id: number;
+  image_uri: string | null;
+  mime_type: string;
+  source: 'qr' | 'photo';
+  status: 'queued' | 'processing' | 'ready' | 'failed';
+  error: string | null;
+  parsed_json: string | null;
+  created_at: string;
+};
+
 export const db = SQLite.openDatabaseSync('receipts.db');
 
 export async function initDb() {
@@ -79,8 +91,21 @@ export async function initDb() {
       total REAL NOT NULL,
       category_id INTEGER REFERENCES categories(id) ON DELETE SET NULL
     );
+    CREATE TABLE IF NOT EXISTS scan_queue (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+      image_uri TEXT,
+      mime_type TEXT NOT NULL DEFAULT 'image/jpeg',
+      source TEXT NOT NULL DEFAULT 'photo',
+      status TEXT NOT NULL DEFAULT 'queued',
+      error TEXT,
+      parsed_json TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
     CREATE INDEX IF NOT EXISTS idx_receipts_book ON receipts(book_id, issued_at);
     CREATE INDEX IF NOT EXISTS idx_items_receipt ON items(receipt_id);
+    CREATE INDEX IF NOT EXISTS idx_scan_queue_book ON scan_queue(book_id, status, id);
+    UPDATE scan_queue SET status = 'queued' WHERE status = 'processing';
   `);
 }
 
@@ -134,6 +159,56 @@ export async function receiptExists(bookId: number, accessKey: string | null) {
   const r = await db.getFirstAsync('SELECT id FROM receipts WHERE book_id = ? AND access_key = ?', bookId, accessKey);
   return !!r;
 }
+
+export const listScanJobs = (bookId: number) =>
+  db.getAllAsync<ScanJob>('SELECT * FROM scan_queue WHERE book_id = ? ORDER BY id DESC', bookId);
+export const getScanJob = (id: number) => db.getFirstAsync<ScanJob>('SELECT * FROM scan_queue WHERE id = ?', id);
+export async function createScanJob(bookId: number, imageUri: string, mimeType: string) {
+  const result = await db.runAsync(
+    'INSERT INTO scan_queue (book_id, image_uri, mime_type, status) VALUES (?, ?, ?, ?)',
+    bookId,
+    imageUri,
+    mimeType,
+    'queued',
+  );
+  return result.lastInsertRowId;
+}
+export async function claimScanJob() {
+  const job = await db.getFirstAsync<ScanJob>(
+    "SELECT * FROM scan_queue WHERE status = 'queued' ORDER BY id LIMIT 1",
+  );
+  if (!job) return null;
+  const result = await db.runAsync(
+    "UPDATE scan_queue SET status = 'processing', error = NULL WHERE id = ? AND status = 'queued'",
+    job.id,
+  );
+  return result.changes ? job : null;
+}
+export const markScanReady = (id: number, parsed: ParsedReceipt, source: 'qr' | 'photo') =>
+  db.runAsync(
+    "UPDATE scan_queue SET status = 'ready', image_uri = NULL, parsed_json = ?, source = ?, error = NULL WHERE id = ? AND status = 'processing'",
+    JSON.stringify(parsed),
+    source,
+    id,
+  );
+export const markScanFailed = (id: number, error: string) =>
+  db.runAsync(
+    "UPDATE scan_queue SET status = 'failed', error = ? WHERE id = ? AND status = 'processing'",
+    error,
+    id,
+  );
+export const retryScanJob = (id: number) =>
+  db.runAsync(
+    "UPDATE scan_queue SET status = 'queued', error = NULL WHERE id = ? AND status = 'failed' AND image_uri IS NOT NULL",
+    id,
+  );
+export const hasQueuedScanJobs = async () => {
+  const result = await db.getFirstAsync<{ pending: number }>(
+    "SELECT EXISTS(SELECT 1 FROM scan_queue WHERE status = 'queued') AS pending",
+  );
+  return result?.pending === 1;
+};
+export const deleteScanJob = (id: number) => db.runAsync('DELETE FROM scan_queue WHERE id = ?', id);
 
 /** Saves a parsed receipt. Returns the new receipt id and item ids, in order. */
 export async function saveReceipt(bookId: number, p: ParsedReceipt, source: Receipt['source']) {

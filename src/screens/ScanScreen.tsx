@@ -1,40 +1,39 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Text, View } from 'react-native';
-import { CameraView, scanFromURLAsync, useCameraPermissions } from 'expo-camera';
+import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as ImagePicker from 'expo-image-picker';
-import { useIsFocused, useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useIsFocused, useNavigation } from '@react-navigation/native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { fetchNfce, parseQr, stripTags } from '../lib/nfce';
-import { ParsedReceipt, receiptExists } from '../lib/db';
-import { loadAiSettings, receiptFromPageText, receiptFromPhoto } from '../lib/ai';
+import { ParsedReceipt, listScanJobs, receiptExists } from '../lib/db';
+import { loadAiSettings, receiptFromPageText } from '../lib/ai';
+import { enqueuePhoto } from '../lib/scanQueue';
 import { Button, Icon, useTheme } from '../components/ui';
 import { useBook } from '../BookContext';
 import type { RootStackParamList } from '../navigation';
 
 const DUPLICATE = 'This receipt is already saved in this book.';
 
-/** Finds the first NFC-e QR code in an image file. Returns null when there is none or it can't be read. */
-async function qrFromImage(uri: string) {
-  try {
-    const codes = await scanFromURLAsync(uri, ['qr']);
-    for (const c of codes) {
-      const qr = parseQr(c.data);
-      if (qr) return qr;
-    }
-  } catch {
-    // Unreadable image or no decoder result: treat as "no QR".
-  }
-  return null;
-}
-
 function Corner({ pos, color }: { pos: 'tl' | 'tr' | 'bl' | 'br'; color: string }) {
   const size = 34;
-  const w = 4;
+  const width = 4;
   const style: Record<string, number | string> = { position: 'absolute', width: size, height: size, borderColor: color };
-  if (pos[0] === 't') Object.assign(style, { top: 0, borderTopWidth: w });
-  else Object.assign(style, { bottom: 0, borderBottomWidth: w });
-  if (pos[1] === 'l') Object.assign(style, { left: 0, borderLeftWidth: w, [pos[0] === 't' ? 'borderTopLeftRadius' : 'borderBottomLeftRadius']: 14 });
-  else Object.assign(style, { right: 0, borderRightWidth: w, [pos[0] === 't' ? 'borderTopRightRadius' : 'borderBottomRightRadius']: 14 });
+  if (pos[0] === 't') Object.assign(style, { top: 0, borderTopWidth: width });
+  else Object.assign(style, { bottom: 0, borderBottomWidth: width });
+  if (pos[1] === 'l') {
+    Object.assign(style, {
+      left: 0,
+      borderLeftWidth: width,
+      [pos[0] === 't' ? 'borderTopLeftRadius' : 'borderBottomLeftRadius']: 14,
+    });
+  } else {
+    Object.assign(style, {
+      right: 0,
+      borderRightWidth: width,
+      [pos[0] === 't' ? 'borderTopRightRadius' : 'borderBottomRightRadius']: 14,
+    });
+  }
   return <View style={style} />;
 }
 
@@ -43,13 +42,34 @@ export default function ScanScreen() {
   const { bookId } = useBook();
   const nav = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const focused = useIsFocused();
+  const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const [busy, setBusy] = useState<string | null>(null);
+  const [queueCount, setQueueCount] = useState(0);
   const lock = useRef(false);
+  const qrController = useRef<AbortController | null>(null);
 
-  const fail = (msg: string) => {
+  useEffect(() => {
+    if (focused) {
+      const resetBusy = setTimeout(() => setBusy(null), 0);
+      return () => clearTimeout(resetBusy);
+    }
+    qrController.current?.abort();
+    qrController.current = null;
+    lock.current = false;
+  }, [focused]);
+
+  useFocusEffect(
+    useCallback(() => {
+      listScanJobs(bookId)
+        .then((jobs) => setQueueCount(jobs.length))
+        .catch((error) => console.error('Could not load scan queue count', error));
+    }, [bookId]),
+  );
+
+  const fail = (message: string) => {
     setBusy(null);
-    Alert.alert('Could not read receipt', msg, [{ text: 'OK', onPress: () => (lock.current = false) }]);
+    Alert.alert('Could not read receipt', message, [{ text: 'OK', onPress: () => (lock.current = false) }]);
   };
 
   const done = (parsed: ParsedReceipt, source: 'qr' | 'photo') => {
@@ -61,81 +81,93 @@ export default function ScanScreen() {
   const onScanned = async (data: string) => {
     if (lock.current) return;
     lock.current = true;
+    const controller = new AbortController();
+    qrController.current = controller;
     const qr = parseQr(data);
     if (!qr) return fail('This QR code is not an NFC-e link.');
-    if (await receiptExists(bookId, qr.accessKey)) return fail(DUPLICATE);
     try {
+      const exists = await receiptExists(bookId, qr.accessKey);
+      if (!focused || controller.signal.aborted) return;
+      if (exists) return fail(DUPLICATE);
       setBusy('Fetching receipt from SEFAZ…');
-      const { html, parsed } = await fetchNfce(qr.url, qr.accessKey);
+      const { html, parsed } = await fetchNfce(qr.url, qr.accessKey, controller.signal);
+      if (!focused || controller.signal.aborted) return;
       let result = parsed;
       if (parsed.items.length === 0) {
         const ai = await loadAiSettings();
-        if (!ai?.apiKey)
+        if (!focused || controller.signal.aborted) return;
+        if (!ai?.apiKey) {
           return fail('The SEFAZ page layout was not recognised. Add an AI key in Settings to read it, or use a photo scan.');
+        }
         setBusy('Reading the page with AI…');
-        result = await receiptFromPageText(stripTags(html), qr.url, qr.accessKey);
+        result = await receiptFromPageText(stripTags(html), qr.url, qr.accessKey, controller.signal);
       }
+      if (!focused || controller.signal.aborted) return;
       if (result.items.length === 0) return fail('No items found on the SEFAZ page. Try a photo scan.');
       done(result, 'qr');
-    } catch (e: any) {
-      fail(e?.message ?? String(e));
+    } catch (error) {
+      if (controller.signal.aborted || !focused) return;
+      fail(error instanceof Error ? error.message : String(error));
     }
   };
 
   const photo = async (fromGallery: boolean) => {
     lock.current = true;
     try {
-      const opts: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], base64: true, quality: 0.6 };
       if (!fromGallery) {
-        const p = await ImagePicker.requestCameraPermissionsAsync();
-        if (!p.granted) return fail('Camera permission is needed for photo scans.');
+        const cameraPermission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!cameraPermission.granted) {
+          fail('Camera permission is needed for photo scans.');
+          return;
+        }
       }
-      const res = fromGallery ? await ImagePicker.launchImageLibraryAsync(opts) : await ImagePicker.launchCameraAsync(opts);
-      const asset = res.canceled ? null : res.assets[0];
-      if (!asset?.base64) {
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        quality: 0.6,
+        allowsMultipleSelection: fromGallery,
+        selectionLimit: fromGallery ? 10 : 1,
+      };
+      const result = fromGallery
+        ? await ImagePicker.launchImageLibraryAsync(options)
+        : await ImagePicker.launchCameraAsync(options);
+      if (result.canceled || !result.assets.length) {
         lock.current = false;
         return;
       }
 
-      // Gallery: try the NFC-e QR code in the picture first. Only if there is no QR, SEFAZ fails,
-      // or SEFAZ returns no items, fall back to reading the line items from the photo with AI.
-      let qr: ReturnType<typeof parseQr> = null;
-      if (fromGallery) {
-        setBusy('Looking for the QR code…');
-        qr = await qrFromImage(asset.uri);
-        if (qr) {
-          if (await receiptExists(bookId, qr.accessKey)) return fail(DUPLICATE);
-          try {
-            setBusy('Fetching receipt from SEFAZ…');
-            const { parsed } = await fetchNfce(qr.url, qr.accessKey);
-            if (parsed.items.length > 0) return done(parsed, 'qr');
-          } catch {
-            // SEFAZ down or page not readable: continue with the photo.
-          }
+      let added = 0;
+      const failures: string[] = [];
+      for (const asset of result.assets) {
+        setBusy(`Adding photo ${added + failures.length + 1} of ${result.assets.length} to queue…`);
+        try {
+          await enqueuePhoto(bookId, asset);
+          added += 1;
+        } catch (error) {
+          failures.push(error instanceof Error ? error.message : String(error));
         }
       }
-
-      setBusy('Reading the photo with AI…');
-      const parsed = await receiptFromPhoto(asset.base64);
-      if (qr) {
-        parsed.url = qr.url;
-        parsed.accessKey = parsed.accessKey ?? qr.accessKey;
+      setQueueCount((count) => count + added);
+      if (failures.length) {
+        Alert.alert('Some photos could not be queued', `${added} added. ${failures.join('\n')}`);
       }
-      if (parsed.items.length === 0) return fail('The AI found no items in the photo.');
-      if (await receiptExists(bookId, parsed.accessKey)) return fail(DUPLICATE);
-      done(parsed, 'photo');
-    } catch (e: any) {
-      fail(e?.message ?? String(e));
+      setBusy(null);
+      lock.current = false;
+    } catch (error) {
+      setBusy(null);
+      lock.current = false;
+      Alert.alert('Could not add photos', error instanceof Error ? error.message : String(error));
     }
   };
 
   return (
     <View style={styles.screen}>
-      <View style={{ flex: 1, margin: 16, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000' }}>
+      <View style={{ flex: 1, margin: 16, marginBottom: 8, borderRadius: 24, overflow: 'hidden', backgroundColor: '#000' }}>
         {!permission ? null : !permission.granted ? (
           <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 }}>
             <Icon name="camera" size={44} color="#ffffffaa" />
-            <Text style={{ color: '#fff', textAlign: 'center', marginVertical: 14 }}>Camera access is needed to scan the QR code.</Text>
+            <Text style={{ color: '#fff', textAlign: 'center', marginVertical: 14 }}>
+              Camera access is needed to scan the QR code.
+            </Text>
             <Button title="Allow camera" icon="camera" onPress={requestPermission} />
           </View>
         ) : focused && !busy ? (
@@ -144,41 +176,66 @@ export default function ScanScreen() {
               style={{ flex: 1 }}
               facing="back"
               barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-              onBarcodeScanned={(r) => onScanned(r.data)}
+              onBarcodeScanned={(result) => onScanned(result.data)}
             />
-            <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}>
+            <View
+              pointerEvents="none"
+              style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}
+            >
               <View style={{ width: 230, height: 230 }}>
                 <Corner pos="tl" color={colors.primary} />
                 <Corner pos="tr" color={colors.primary} />
                 <Corner pos="bl" color={colors.primary} />
                 <Corner pos="br" color={colors.primary} />
               </View>
-              <View style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', backgroundColor: '#000a', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20 }}>
+              <View
+                style={{
+                  marginTop: 18,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  backgroundColor: '#000a',
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 20,
+                }}
+              >
                 <Icon name="qr" size={16} color="#fff" />
                 <Text style={{ color: '#fff', marginLeft: 8, fontWeight: '600' }}>Point at the NFC-e QR code</Text>
               </View>
             </View>
           </View>
-        ) : null}
-        {busy ? (
-          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        ) : busy ? (
+          <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 16 }}>
             <ActivityIndicator color={colors.primary} size="large" />
-            <Text style={{ color: '#fff', marginTop: 12 }}>{busy}</Text>
+            <Text style={{ color: '#fff', marginTop: 12, textAlign: 'center' }}>{busy}</Text>
           </View>
         ) : null}
       </View>
-      <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
+      <View style={{ paddingHorizontal: 16, paddingBottom: Math.max(insets.bottom, 12) }}>
         <Text style={[styles.muted, { textAlign: 'center', marginBottom: 6 }]}>
-          No QR, or it won&apos;t read? Use a photo. Gallery photos are checked for a QR code first.
+          No QR, or it won&apos;t read? Add photos to the queue; gallery photos are checked for a QR first.
         </Text>
         <View style={{ flexDirection: 'row' }}>
           <View style={{ flex: 1, marginRight: 6 }}>
             <Button title="Take photo" icon="camera" kind="secondary" onPress={() => photo(false)} disabled={!!busy} />
           </View>
           <View style={{ flex: 1, marginLeft: 6 }}>
-            <Button title="From gallery" icon="image" kind="secondary" onPress={() => photo(true)} disabled={!!busy} />
+            <Button
+              title="From gallery"
+              icon="image"
+              kind="secondary"
+              onPress={() => photo(true)}
+              disabled={!!busy}
+            />
           </View>
         </View>
+        <Button
+          title={`Scan queue (${queueCount})`}
+          icon="receipt"
+          kind="secondary"
+          onPress={() => nav.navigate('ScanQueue', { bookId })}
+          disabled={!!busy}
+        />
       </View>
     </View>
   );

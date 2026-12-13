@@ -6,6 +6,7 @@ import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navig
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initDb } from './src/lib/db';
+import { startScanQueueWorker } from './src/lib/scanQueue';
 import { BookContext } from './src/BookContext';
 import { ThemeProvider, useTheme } from './src/theme';
 import { Icon, IconName } from './src/components/Icon';
@@ -17,6 +18,7 @@ import ReportsScreen from './src/screens/ReportsScreen';
 import ReviewScreen from './src/screens/ReviewScreen';
 import ReceiptScreen from './src/screens/ReceiptScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
+import ScanQueueScreen from './src/screens/ScanQueueScreen';
 
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tabs = createBottomTabNavigator<TabParamList>();
@@ -50,7 +52,10 @@ function Root() {
   const { colors, dark } = useTheme();
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    initDb().then(() => setReady(true));
+    initDb().then(() => {
+      startScanQueueWorker();
+      setReady(true);
+    });
   }, []);
 
   const navTheme = useMemo<Theme>(() => {
@@ -96,6 +101,7 @@ function Root() {
         <Stack.Screen name="Books" component={BooksScreen} options={{ title: 'Books' }} />
         <Stack.Screen name="Book" component={BookTabs} options={({ route }) => ({ title: route.params.name })} />
         <Stack.Screen name="Review" component={ReviewScreen} options={{ title: 'Review receipt' }} />
+        <Stack.Screen name="ScanQueue" component={ScanQueueScreen} options={{ title: 'Scan queue' }} />
         <Stack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />
         <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings', headerRight: undefined }} />
       </Stack.Navigator>
