@@ -7,7 +7,7 @@ export type AiSettings = { provider: Provider; apiKey: string; model: string };
 export const PROVIDERS: Record<Provider, { label: string; defaultModel: string; vision: boolean }> = {
   claude: { label: 'Claude (Anthropic)', defaultModel: 'claude-haiku-5-5', vision: true },
   openai: { label: 'OpenAI', defaultModel: 'gpt-4.1-mini', vision: true },
-  deepseek: { label: 'DeepSeek', defaultModel: 'deepseek-chat', vision: false },
+  deepseek: { label: 'DeepSeek', defaultModel: 'deepseek-flash', vision: true },
 };
 
 export async function loadAiSettings(): Promise<AiSettings | null> {
@@ -35,7 +35,7 @@ async function requireSettings(needVision: boolean) {
   const s = await loadAiSettings();
   if (!s || !s.apiKey) throw new Error('Set an AI provider and API key in Settings first.');
   if (needVision && !PROVIDERS[s.provider].vision)
-    throw new Error(`${PROVIDERS[s.provider].label} can't read images. Pick Claude or OpenAI for photo scans.`);
+    throw new Error(`${PROVIDERS[s.provider].label} can't read images. Pick another provider for photo scans.`);
   return s;
 }
 
@@ -72,7 +72,9 @@ async function complete(s: AiSettings, prompt: string, imageBase64?: string): Pr
     body: JSON.stringify({
       model: s.model,
       messages: [{ role: 'user', content }],
-      response_format: { type: 'json_object' },
+      // DeepSeek's vision docs don't cover JSON mode with images, so only ask for it on text requests there.
+      // parseJson() below copes with either answer.
+      ...(s.provider === 'deepseek' && imageBase64 ? {} : { response_format: { type: 'json_object' } }),
     }),
   });
   const json = await res.json();

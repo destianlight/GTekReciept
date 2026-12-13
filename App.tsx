@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Pressable, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { NavigationContainer } from '@react-navigation/native';
+import { DarkTheme, DefaultTheme, NavigationContainer, Theme } from '@react-navigation/native';
 import { createNativeStackNavigator, NativeStackScreenProps } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initDb } from './src/lib/db';
 import { BookContext } from './src/BookContext';
-import { colors } from './src/components/ui';
+import { ThemeProvider, useTheme } from './src/theme';
+import { Icon, IconName } from './src/components/Icon';
 import type { RootStackParamList, TabParamList } from './src/navigation';
 import BooksScreen from './src/screens/BooksScreen';
 import ReceiptsScreen from './src/screens/ReceiptsScreen';
@@ -20,55 +21,94 @@ import SettingsScreen from './src/screens/SettingsScreen';
 const Stack = createNativeStackNavigator<RootStackParamList>();
 const Tabs = createBottomTabNavigator<TabParamList>();
 
-const tabIcon = (glyph: string) => ({ color }: { color: string }) => <Text style={{ color, fontSize: 18 }}>{glyph}</Text>;
+const tabIcon =
+  (name: IconName) =>
+  ({ color, focused }: { color: string; focused: boolean }) => <Icon name={name} size={focused ? 24 : 22} color={color} strokeWidth={focused ? 2.3 : 2} />;
 
 function BookTabs({ route }: NativeStackScreenProps<RootStackParamList, 'Book'>) {
+  const { colors } = useTheme();
   return (
     <BookContext.Provider value={route.params}>
-      <Tabs.Navigator screenOptions={{ headerShown: false, tabBarActiveTintColor: colors.primary }}>
-        <Tabs.Screen name="Receipts" component={ReceiptsScreen} options={{ tabBarIcon: tabIcon('☰') }} />
-        <Tabs.Screen name="Scan" component={ScanScreen} options={{ tabBarIcon: tabIcon('▣') }} />
-        <Tabs.Screen name="Reports" component={ReportsScreen} options={{ tabBarIcon: tabIcon('◔') }} />
+      <Tabs.Navigator
+        screenOptions={{
+          headerShown: false,
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.muted,
+          tabBarStyle: { backgroundColor: colors.card, borderTopColor: colors.border, height: 64, paddingTop: 6 },
+          tabBarLabelStyle: { fontSize: 11, fontWeight: '600', marginBottom: 4 },
+        }}
+      >
+        <Tabs.Screen name="Receipts" component={ReceiptsScreen} options={{ tabBarIcon: tabIcon('receipt') }} />
+        <Tabs.Screen name="Scan" component={ScanScreen} options={{ tabBarIcon: tabIcon('scan') }} />
+        <Tabs.Screen name="Reports" component={ReportsScreen} options={{ tabBarIcon: tabIcon('chart') }} />
       </Tabs.Navigator>
     </BookContext.Provider>
   );
 }
 
-export default function App() {
+function Root() {
+  const { colors, dark } = useTheme();
   const [ready, setReady] = useState(false);
   useEffect(() => {
     initDb().then(() => setReady(true));
   }, []);
 
+  const navTheme = useMemo<Theme>(() => {
+    const base = dark ? DarkTheme : DefaultTheme;
+    return {
+      ...base,
+      colors: {
+        ...base.colors,
+        primary: colors.primary,
+        background: colors.bg,
+        card: colors.card,
+        text: colors.text,
+        border: colors.border,
+        notification: colors.danger,
+      },
+    };
+  }, [dark, colors]);
+
   if (!ready)
     return (
-      <View style={{ flex: 1, justifyContent: 'center' }}>
+      <View style={{ flex: 1, justifyContent: 'center', backgroundColor: colors.bg }}>
         <ActivityIndicator color={colors.primary} />
       </View>
     );
 
   return (
+    <NavigationContainer theme={navTheme}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
+      <Stack.Navigator
+        screenOptions={({ navigation }) => ({
+          headerTintColor: colors.primary,
+          headerTitleStyle: { color: colors.text, fontWeight: '700' },
+          headerStyle: { backgroundColor: colors.card },
+          headerShadowVisible: false,
+          contentStyle: { backgroundColor: colors.bg },
+          headerRight: () => (
+            <Pressable onPress={() => navigation.navigate('Settings')} hitSlop={12} style={{ padding: 4 }}>
+              <Icon name="settings" size={22} color={colors.text} />
+            </Pressable>
+          ),
+        })}
+      >
+        <Stack.Screen name="Books" component={BooksScreen} options={{ title: 'Books' }} />
+        <Stack.Screen name="Book" component={BookTabs} options={({ route }) => ({ title: route.params.name })} />
+        <Stack.Screen name="Review" component={ReviewScreen} options={{ title: 'Review receipt' }} />
+        <Stack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />
+        <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings', headerRight: undefined }} />
+      </Stack.Navigator>
+    </NavigationContainer>
+  );
+}
+
+export default function App() {
+  return (
     <SafeAreaProvider>
-      <NavigationContainer>
-        <StatusBar style="dark" />
-        <Stack.Navigator
-          screenOptions={({ navigation }) => ({
-            headerTintColor: colors.primary,
-            headerTitleStyle: { color: colors.text },
-            headerRight: () => (
-              <Pressable onPress={() => navigation.navigate('Settings')} hitSlop={10}>
-                <Text style={{ color: colors.primary, fontSize: 15 }}>Settings</Text>
-              </Pressable>
-            ),
-          })}
-        >
-          <Stack.Screen name="Books" component={BooksScreen} options={{ title: 'Books' }} />
-          <Stack.Screen name="Book" component={BookTabs} options={({ route }) => ({ title: route.params.name })} />
-          <Stack.Screen name="Review" component={ReviewScreen} options={{ title: 'Review receipt' }} />
-          <Stack.Screen name="Receipt" component={ReceiptScreen} options={{ title: 'Receipt' }} />
-          <Stack.Screen name="Settings" component={SettingsScreen} options={{ title: 'Settings', headerRight: undefined }} />
-        </Stack.Navigator>
-      </NavigationContainer>
+      <ThemeProvider>
+        <Root />
+      </ThemeProvider>
     </SafeAreaProvider>
   );
 }

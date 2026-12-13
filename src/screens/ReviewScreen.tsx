@@ -3,12 +3,13 @@ import { Alert, ScrollView, Text, View } from 'react-native';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { saveReceipt } from '../lib/db';
 import { autoCategorize } from '../lib/categorize';
-import { Button, Card, Input, brl, fmtDate, styles } from '../components/ui';
+import { Button, Card, Icon, Input, brl, fmtDate, useTheme } from '../components/ui';
 import type { RootStackParamList } from '../navigation';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Review'>;
 
 export default function ReviewScreen({ route, navigation }: Props) {
+  const { colors, styles } = useTheme();
   const { bookId, parsed, source } = route.params;
   const [store, setStore] = useState(parsed.store);
   const [date, setDate] = useState(parsed.issuedAt.slice(0, 10));
@@ -39,35 +40,51 @@ export default function ReviewScreen({ route, navigation }: Props) {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.pad}>
+      <Card style={{ backgroundColor: colors.primary, borderColor: colors.primary }}>
+        <Text style={{ color: colors.primaryText, opacity: 0.8, fontSize: 13 }}>Total paid</Text>
+        <Text style={{ color: colors.primaryText, fontSize: 30, fontWeight: '800' }}>{brl(parsed.total)}</Text>
+        <Text style={{ color: colors.primaryText, opacity: 0.8, fontSize: 13 }}>
+          {parsed.items.length} items · issued {fmtDate(parsed.issuedAt)} · {source === 'qr' ? 'from QR' : 'from photo'}
+        </Text>
+      </Card>
       <Card>
         <Input label="Store" value={store} onChangeText={setStore} />
         <Input label="Date (YYYY-MM-DD)" value={date} onChangeText={setDate} />
         <Text style={styles.muted}>CNPJ: {parsed.cnpj ?? '—'}</Text>
-        {parsed.accessKey ? <Text style={styles.muted}>Key: {parsed.accessKey}</Text> : null}
-        <View style={[styles.row, { marginTop: 8 }]}>
-          <Text style={styles.title}>Total paid</Text>
-          <Text style={styles.title}>{brl(parsed.total)}</Text>
-        </View>
+        {parsed.accessKey ? (
+          <Text style={[styles.muted, { marginTop: 2 }]} selectable>
+            Key: {parsed.accessKey}
+          </Text>
+        ) : null}
         {Math.abs(itemSum - parsed.total) > 0.05 ? (
-          <Text style={styles.muted}>Items add up to {brl(itemSum)} (difference is discounts or rounding).</Text>
+          <View style={[styles.row, { justifyContent: 'flex-start', marginTop: 8 }]}>
+            <Icon name="info" size={14} color={colors.muted} />
+            <Text style={[styles.muted, { marginLeft: 6, flex: 1 }]}>
+              Items add up to {brl(itemSum)} (difference is discounts or rounding).
+            </Text>
+          </View>
         ) : null}
       </Card>
-      <Text style={[styles.h2, { marginTop: 6 }]}>{parsed.items.length} items</Text>
-      {parsed.items.map((it, i) => (
-        <Card key={i} style={{ paddingVertical: 10 }}>
-          <View style={styles.row}>
-            <Text style={{ flex: 1, marginRight: 8 }}>{it.name}</Text>
-            <Text style={{ fontWeight: '600' }}>{brl(it.total)}</Text>
+      <Text style={[styles.h2, { marginTop: 4, marginLeft: 4 }]}>Items</Text>
+      <Card style={{ paddingVertical: 4 }}>
+        {parsed.items.map((it, i) => (
+          <View
+            key={i}
+            style={{ paddingVertical: 10, borderBottomWidth: i < parsed.items.length - 1 ? 1 : 0, borderBottomColor: colors.border }}
+          >
+            <View style={styles.row}>
+              <Text style={[styles.text, { flex: 1, marginRight: 8 }]}>{it.name}</Text>
+              <Text style={[styles.text, { fontWeight: '700' }]}>{brl(it.total)}</Text>
+            </View>
+            <Text style={styles.muted}>
+              {it.qty} {it.unit ?? ''} × {brl(it.unitPrice)}
+            </Text>
           </View>
-          <Text style={styles.muted}>
-            {it.qty} {it.unit ?? ''} × {brl(it.unitPrice)}
-          </Text>
-        </Card>
-      ))}
-      <Button title="Save receipt" onPress={save} loading={!!saving} />
+        ))}
+      </Card>
+      <Button title="Save receipt" icon="check" onPress={save} loading={!!saving} />
       {saving ? <Text style={[styles.muted, { textAlign: 'center' }]}>{saving}</Text> : null}
-      <Button title="Discard" kind="secondary" onPress={() => navigation.goBack()} disabled={!!saving} />
-      <Text style={[styles.muted, { textAlign: 'center', marginTop: 4 }]}>Issued {fmtDate(parsed.issuedAt)}</Text>
+      <Button title="Discard" icon="x" kind="ghost" onPress={() => navigation.goBack()} disabled={!!saving} />
     </ScrollView>
   );
 }

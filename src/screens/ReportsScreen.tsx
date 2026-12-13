@@ -1,11 +1,11 @@
 import React, { useCallback, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { Alert, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Period, exportRows, periodSummary, totalsByCategory, totalsByMonth } from '../lib/db';
 import { CategoryDonut, MonthBars } from '../components/Charts';
-import { Button, Card, Empty, brl, colors, styles } from '../components/ui';
+import { Button, Card, Chip, Empty, Icon, brl, useTheme } from '../components/ui';
 import { useBook } from '../BookContext';
 
 type Key = 'month' | 'lastMonth' | 'year' | 'last12' | 'all';
@@ -43,6 +43,7 @@ const csvCell = (v: unknown) => {
 };
 
 export default function ReportsScreen() {
+  const { colors, styles } = useTheme();
   const { bookId, name } = useBook();
   const { width } = useWindowDimensions();
   const [key, setKey] = useState<Key>('month');
@@ -87,22 +88,23 @@ export default function ReportsScreen() {
 
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.pad}>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
         {(Object.keys(LABELS) as Key[]).map((k) => (
-          <Pressable key={k} onPress={() => setKey(k)} style={[styles.chip, key === k && { backgroundColor: colors.primary, borderColor: colors.primary }]}>
-            <Text style={{ color: key === k ? '#fff' : colors.text }}>{LABELS[k]}</Text>
-          </Pressable>
+          <Chip key={k} label={LABELS[k]} on={key === k} onPress={() => setKey(k)} />
         ))}
-      </View>
-      <Card>
-        <Text style={styles.muted}>{LABELS[key]}</Text>
-        <Text style={{ fontSize: 28, fontWeight: '700', color: colors.text }}>{brl(summary.total)}</Text>
-        <Text style={styles.muted}>
+      </ScrollView>
+      <Card style={{ backgroundColor: colors.primary, borderColor: colors.primary }}>
+        <View style={[styles.row, { justifyContent: 'flex-start' }]}>
+          <Icon name="calendar" size={14} color={colors.primaryText} />
+          <Text style={{ color: colors.primaryText, opacity: 0.85, fontSize: 13, marginLeft: 6 }}>{LABELS[key]}</Text>
+        </View>
+        <Text style={{ fontSize: 32, fontWeight: '800', color: colors.primaryText, marginTop: 4 }}>{brl(summary.total)}</Text>
+        <Text style={{ color: colors.primaryText, opacity: 0.85, fontSize: 13 }}>
           {summary.count} receipts{summary.count ? ` · average ${brl(summary.total / summary.count)}` : ''}
         </Text>
       </Card>
       {byCat.length === 0 ? (
-        <Empty text="No receipts in this period." />
+        <Empty icon="chart" text="No receipts in this period." />
       ) : (
         <>
           <Card>
@@ -113,13 +115,13 @@ export default function ReportsScreen() {
             <Card>
               <Text style={styles.h2}>By month</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <MonthBars data={byMonth} width={width - 60} />
+                <MonthBars data={byMonth} width={width - 64} />
               </ScrollView>
             </Card>
           )}
         </>
       )}
-      <Button title="Export to Excel (CSV)" onPress={exportCsv} loading={exporting} />
+      <Button title="Export to Excel (CSV)" icon="download" onPress={exportCsv} loading={exporting} />
     </ScrollView>
   );
 }

@@ -1,9 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { PROVIDERS, Provider, getProviderConfig, loadAiSettings, saveAiSettings, testConnection } from '../lib/ai';
-import { Button, Card, Input, colors, styles } from '../components/ui';
+import { Button, Card, Chip, Icon, IconName, Input, useTheme } from '../components/ui';
+import type { ThemeMode } from '../theme';
+
+const MODES: { mode: ThemeMode; label: string; icon: IconName }[] = [
+  { mode: 'system', label: 'System', icon: 'phone' },
+  { mode: 'light', label: 'Light', icon: 'sun' },
+  { mode: 'dark', label: 'Dark', icon: 'moon' },
+];
 
 export default function SettingsScreen() {
+  const { colors, styles, mode, setMode } = useTheme();
   const [provider, setProvider] = useState<Provider>('claude');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState(PROVIDERS.claude.defaultModel);
@@ -41,25 +49,53 @@ export default function SettingsScreen() {
   return (
     <ScrollView style={styles.screen} contentContainerStyle={styles.pad}>
       <Card>
-        <Text style={styles.h2}>AI provider</Text>
-        <Text style={[styles.muted, { marginBottom: 10 }]}>
+        <View style={[styles.row, { justifyContent: 'flex-start', marginBottom: 10 }]}>
+          <Icon name={mode === 'dark' ? 'moon' : 'sun'} size={18} color={colors.primary} />
+          <Text style={[styles.h2, { marginBottom: 0, marginLeft: 8 }]}>Appearance</Text>
+        </View>
+        <View style={{ flexDirection: 'row', backgroundColor: colors.cardAlt, borderRadius: 14, padding: 4 }}>
+          {MODES.map((m) => {
+            const on = mode === m.mode;
+            return (
+              <Pressable
+                key={m.mode}
+                onPress={() => setMode(m.mode)}
+                style={{
+                  flex: 1,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  paddingVertical: 10,
+                  borderRadius: 10,
+                  backgroundColor: on ? colors.primary : 'transparent',
+                }}
+              >
+                <Icon name={m.icon} size={16} color={on ? colors.primaryText : colors.muted} />
+                <Text style={{ marginLeft: 6, fontWeight: '700', color: on ? colors.primaryText : colors.muted }}>{m.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={[styles.muted, { marginTop: 8 }]}>System follows your phone&apos;s dark mode setting.</Text>
+      </Card>
+
+      <Card>
+        <View style={[styles.row, { justifyContent: 'flex-start', marginBottom: 6 }]}>
+          <Icon name="sparkles" size={18} color={colors.primary} />
+          <Text style={[styles.h2, { marginBottom: 0, marginLeft: 8 }]}>AI provider</Text>
+        </View>
+        <Text style={[styles.muted, { marginBottom: 12 }]}>
           Used for photo scans, for SEFAZ pages the app can&apos;t read, and for automatic categories. Keys are stored
           encrypted on this phone only and sent only to the provider you pick.
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
           {(Object.keys(PROVIDERS) as Provider[]).map((p) => (
-            <Pressable
-              key={p}
-              onPress={() => pick(p)}
-              style={[styles.chip, provider === p && { backgroundColor: colors.primary, borderColor: colors.primary }]}
-            >
-              <Text style={{ color: provider === p ? '#fff' : colors.text }}>{PROVIDERS[p].label}</Text>
-            </Pressable>
+            <Chip key={p} label={PROVIDERS[p].label} on={provider === p} onPress={() => pick(p)} />
           ))}
         </View>
         {!PROVIDERS[provider].vision && (
           <Text style={[styles.muted, { marginBottom: 8 }]}>
-            DeepSeek can&apos;t read images, so photo scans need Claude or OpenAI. Categories and page reading work.
+            This provider can&apos;t read images, so photo scans need another provider. Categories and page reading work.
           </Text>
         )}
         <Input
@@ -78,8 +114,8 @@ export default function SettingsScreen() {
           autoCapitalize="none"
           autoCorrect={false}
         />
-        <Button title="Save" onPress={save} />
-        <Button title="Test connection" kind="secondary" onPress={test} loading={testing} disabled={!apiKey} />
+        <Button title="Save" icon="check" onPress={save} />
+        <Button title="Test connection" icon="key" kind="secondary" onPress={test} loading={testing} disabled={!apiKey} />
       </Card>
     </ScrollView>
   );
