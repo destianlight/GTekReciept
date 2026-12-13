@@ -3,14 +3,9 @@ import { Text, View } from 'react-native';
 import Svg, { G, Path, Rect, Text as SvgText } from 'react-native-svg';
 import { brl, colors, styles } from './ui';
 
-/** Donut of the share per category, with a legend. */
-export function CategoryDonut({ data, size = 180 }: { data: { category: string; total: number }[]; size?: number }) {
-  const sum = data.reduce((s, d) => s + d.total, 0);
-  if (!sum) return null;
-  const r = size / 2;
-  const inner = r * 0.6;
+function categoryArcs(data: { category: string; total: number }[], sum: number, r: number, inner: number) {
   let angle = -Math.PI / 2;
-  const arcs = data.map((d, i) => {
+  return data.map((d, i) => {
     const sweep = (d.total / sum) * Math.PI * 2;
     const a0 = angle;
     const a1 = angle + Math.min(sweep, Math.PI * 2 - 0.0001);
@@ -20,6 +15,15 @@ export function CategoryDonut({ data, size = 180 }: { data: { category: string; 
     const path = `M ${p(a0, r)} A ${r} ${r} 0 ${large} 1 ${p(a1, r)} L ${p(a1, inner)} A ${inner} ${inner} 0 ${large} 0 ${p(a0, inner)} Z`;
     return <Path key={d.category} d={path} fill={colors.chart[i % colors.chart.length]} stroke="#fff" strokeWidth={1} />;
   });
+}
+
+/** Donut of the share per category, with a legend. */
+export function CategoryDonut({ data, size = 180 }: { data: { category: string; total: number }[]; size?: number }) {
+  const sum = data.reduce((s, d) => s + d.total, 0);
+  if (!sum) return null;
+  const r = size / 2;
+  const inner = r * 0.6;
+  const arcs = categoryArcs(data, sum, r, inner);
   return (
     <View>
       <View style={{ alignItems: 'center', marginBottom: 12 }}>

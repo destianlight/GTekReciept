@@ -102,7 +102,7 @@ export default function ScanScreen() {
       </View>
       <View style={{ paddingHorizontal: 16, paddingBottom: 16 }}>
         <Text style={[styles.muted, { textAlign: 'center', marginBottom: 6, color: colors.muted }]}>
-          Point at the QR code at the bottom of the NFC-e. No QR, or it won't read? Use a photo.
+          Point at the QR code at the bottom of the NFC-e. No QR, or it won&apos;t read? Use a photo.
         </Text>
         <Button title="Photo scan (AI)" kind="secondary" onPress={() => photo(false)} disabled={!!busy} />
         <Button title="Pick photo from gallery (AI)" kind="secondary" onPress={() => photo(true)} disabled={!!busy} />

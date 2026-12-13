@@ -28,13 +28,21 @@ export default function ReceiptScreen({ route, navigation }: Props) {
   const [newCat, setNewCat] = useState('');
   const [running, setRunning] = useState(false);
 
-  const load = useCallback(async () => {
-    setReceipt(await getReceipt(receiptId));
-    setItems(await listItems(receiptId));
-    setCategories(await listCategories(bookId));
-  }, [receiptId, bookId]);
+  const load = useCallback(
+    () => Promise.all([getReceipt(receiptId), listItems(receiptId), listCategories(bookId)]),
+    [receiptId, bookId],
+  );
   useEffect(() => {
-    load();
+    let active = true;
+    void load().then(([nextReceipt, nextItems, nextCategories]) => {
+      if (!active) return;
+      setReceipt(nextReceipt);
+      setItems(nextItems);
+      setCategories(nextCategories);
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   const choose = async (catId: number | null) => {
@@ -42,7 +50,10 @@ export default function ReceiptScreen({ route, navigation }: Props) {
     await setItemCategory(picking.id, catId);
     setPicking(null);
     setNewCat('');
-    load();
+    const [nextReceipt, nextItems, nextCategories] = await load();
+    setReceipt(nextReceipt);
+    setItems(nextItems);
+    setCategories(nextCategories);
   };
 
   const rerun = async () => {
@@ -50,7 +61,10 @@ export default function ReceiptScreen({ route, navigation }: Props) {
     try {
       const ok = await autoCategorize(bookId, items);
       if (!ok) Alert.alert('No AI key', 'Add an AI provider and key in Settings.');
-      await load();
+      const [nextReceipt, nextItems, nextCategories] = await load();
+      setReceipt(nextReceipt);
+      setItems(nextItems);
+      setCategories(nextCategories);
     } catch (e: any) {
       Alert.alert('AI categories failed', e?.message ?? String(e));
     } finally {

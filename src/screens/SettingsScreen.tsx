@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { PROVIDERS, Provider, getProviderConfig, loadAiSettings, saveAiSettings, testConnection } from '../lib/ai';
 import { Button, Card, Input, colors, styles } from '../components/ui';
@@ -9,16 +9,16 @@ export default function SettingsScreen() {
   const [model, setModel] = useState(PROVIDERS.claude.defaultModel);
   const [testing, setTesting] = useState(false);
 
-  useEffect(() => {
-    loadAiSettings().then((s) => s && pick(s.provider));
-  }, []);
-
-  const pick = async (p: Provider) => {
+  const pick = useCallback(async (p: Provider) => {
     setProvider(p);
     const c = await getProviderConfig(p);
     setApiKey(c.apiKey);
     setModel(c.model);
-  };
+  }, []);
+
+  useEffect(() => {
+    loadAiSettings().then((s) => s && pick(s.provider));
+  }, [pick]);
 
   const save = async () => {
     await saveAiSettings({ provider, apiKey, model });
@@ -43,7 +43,7 @@ export default function SettingsScreen() {
       <Card>
         <Text style={styles.h2}>AI provider</Text>
         <Text style={[styles.muted, { marginBottom: 10 }]}>
-          Used for photo scans, for SEFAZ pages the app can't read, and for automatic categories. Keys are stored
+          Used for photo scans, for SEFAZ pages the app can&apos;t read, and for automatic categories. Keys are stored
           encrypted on this phone only and sent only to the provider you pick.
         </Text>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
@@ -59,7 +59,7 @@ export default function SettingsScreen() {
         </View>
         {!PROVIDERS[provider].vision && (
           <Text style={[styles.muted, { marginBottom: 8 }]}>
-            DeepSeek can't read images, so photo scans need Claude or OpenAI. Categories and page reading work.
+            DeepSeek can&apos;t read images, so photo scans need Claude or OpenAI. Categories and page reading work.
           </Text>
         )}
         <Input
